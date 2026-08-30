@@ -3,6 +3,7 @@ mod model;
 mod parse;
 mod scale;
 mod server;
+mod site;
 mod store;
 mod validate;
 
@@ -16,12 +17,14 @@ recipes-mcp — structured recipe repo
 USAGE:
     recipes-mcp validate [--dir <path>]
     recipes-mcp index    [--dir <path>] [--check]
+    recipes-mcp site     [--dir <path>] [--out <path>]
     recipes-mcp serve    [--dir <path>] [--no-git]
     recipes-mcp scale <slug> <servings> [--dir <path>]
 
 OPTIONS:
     --dir <path>   Recipe directory (default: ./recipes)
     --check        index: report drift instead of rewriting INDEX.md
+    --out <path>   site: output directory (default: ./site)
     --no-git       Do not commit after a save
 
 Exit codes: 0 ok, 1 validation problems or index drift, 2 usage or IO error.
@@ -37,6 +40,7 @@ fn main() -> ExitCode {
     let mut dir = PathBuf::from("recipes");
     let mut git = true;
     let mut check = false;
+    let mut out = PathBuf::from("site");
     let mut positional: Vec<String> = Vec::new();
 
     let mut i = 0;
@@ -54,6 +58,16 @@ fn main() -> ExitCode {
             }
             "--no-git" => git = false,
             "--check" => check = true,
+            "--out" => {
+                i += 1;
+                match args.get(i) {
+                    Some(v) => out = PathBuf::from(v),
+                    None => {
+                        eprintln!("--out needs a path");
+                        return ExitCode::from(2);
+                    }
+                }
+            }
             other => positional.push(other.to_string()),
         }
         i += 1;
@@ -127,6 +141,16 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Some("site") => match store.build_site(&out) {
+            Ok(count) => {
+                println!("wrote {} recipe(s) to {}", count, out.display());
+                ExitCode::from(0)
+            }
+            Err(e) => {
+                eprintln!("{}", e);
+                ExitCode::from(2)
+            }
+        },
         Some("serve") => match server::serve(store) {
             Ok(()) => ExitCode::from(0),
             Err(e) => {

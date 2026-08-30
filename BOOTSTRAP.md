@@ -12,6 +12,7 @@ git config core.hooksPath hooks
 cargo test          # 9 tests
 cargo run -- validate
 cargo run -- index
+cargo run -- site
 cargo run -- scale nihari 12
 ```
 

@@ -1,9 +1,10 @@
 use crate::index;
+use crate::site;
 use crate::model::RecipeFile;
 use crate::parse::{self, INDEX_FILE, load_file, recipe_paths, to_markdown};
 use crate::validate::{validate, Diagnostic, Severity};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub struct Store {
@@ -127,6 +128,36 @@ impl Store {
         fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
         fs::write(&path, content).map_err(|e| format!("{}: {}", path.display(), e))?;
         Ok(path)
+    }
+
+    /// Build the static site into `out`: an HTML page per recipe, the recipe's
+    /// own markdown copied beside it, and `.nojekyll` so Pages serves both
+    /// verbatim instead of running Jekyll over the frontmatter. Returns the
+    /// number of recipes published.
+    pub fn build_site(&self, out: &Path) -> Result<usize, String> {
+        let files = self.list()?;
+        fs::create_dir_all(out).map_err(|e| format!("{}: {}", out.display(), e))?;
+
+        let write = |name: String, content: &str| -> Result<(), String> {
+            let path = out.join(name);
+            fs::write(&path, content).map_err(|e| format!("{}: {}", path.display(), e))
+        };
+
+        write(".nojekyll".into(), "")?;
+        write("index.html".into(), &site::render_index(&files))?;
+        // Generated fresh rather than copied, so the site is right even when
+        // INDEX.md on disk has drifted.
+        write(INDEX_FILE.into(), &self.index_content()?)?;
+
+        for file in &files {
+            let slug = &file.recipe.slug;
+            write(format!("{}.html", slug), &site::render_recipe(file))?;
+            let source = self.path_for(slug);
+            let target = out.join(format!("{}.md", slug));
+            fs::copy(&source, &target)
+                .map_err(|e| format!("{} -> {}: {}", source.display(), target.display(), e))?;
+        }
+        Ok(files.len())
     }
 
     /// Compare the index on disk with a freshly generated one, without writing.

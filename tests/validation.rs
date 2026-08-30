@@ -129,6 +129,10 @@ impl TempRepo {
     fn index(&self) -> PathBuf {
         self.dir.join("INDEX.md")
     }
+
+    fn out(&self) -> PathBuf {
+        self.dir.join("_site")
+    }
 }
 
 impl Drop for TempRepo {
@@ -193,4 +197,38 @@ fn index_file_is_not_validated_as_a_recipe() {
     assert_eq!(code, 0, "INDEX.md must not be validated as a recipe:\n{}", out);
     assert!(out.contains("1 recipe(s) checked"), "{}", out);
     assert!(!out.contains("INDEX.md"), "{}", out);
+}
+
+#[test]
+fn site_publishes_pages_beside_the_raw_markdown() {
+    let repo = TempRepo::new("site");
+    let out = repo.out();
+    let (stdout, code) = run(&["site", "--dir", &repo.path(), "--out", &out.display().to_string()]);
+    assert_eq!(code, 0, "{}", stdout);
+
+    // .nojekyll is what stops Pages from running Jekyll over the frontmatter.
+    assert!(out.join(".nojekyll").exists());
+    assert!(out.join("index.html").exists());
+    assert!(out.join("simple.html").exists());
+
+    // The generated page must unfold the frontmatter — that is the whole point,
+    // since the markdown body alone carries none of the recipe.
+    let html = fs::read_to_string(out.join("simple.html")).unwrap();
+    assert!(html.contains("Simpel Dej"), "{}", html);
+    assert!(html.contains("Ingredienser"), "{}", html);
+    assert!(html.contains("200 g mel"), "{}", html);
+    assert!(html.contains("Fremgangsmåde"), "{}", html);
+    // {NNNN} references are rendered, not leaked.
+    assert!(html.contains("Bland 200 g mel"), "{}", html);
+    assert!(!html.contains("{0001}"), "{}", html);
+
+    // And the source markdown stays reachable, byte for byte.
+    let source = fs::read_to_string(repo.dir.join("simple.md")).unwrap();
+    let published = fs::read_to_string(out.join("simple.md")).unwrap();
+    assert_eq!(source, published, "published markdown must be the source verbatim");
+
+    // The index links to both renderings.
+    let index = fs::read_to_string(out.join("index.html")).unwrap();
+    assert!(index.contains("simple.html"), "{}", index);
+    assert!(index.contains("simple.md"), "{}", index);
 }

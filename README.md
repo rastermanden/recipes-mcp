@@ -11,6 +11,7 @@ src/parse.rs          frontmatter ind og ud
 src/validate.rs       reglerne
 src/scale.rs          skalering og {NNNN}-rendering
 src/index.rs          INDEX.md-generering
+src/site.rs           statisk site til GitHub Pages
 src/store.rs          repo-IO og git-commit
 src/server.rs         MCP over stdio
 ```
@@ -22,6 +23,7 @@ cargo build --release
 cargo test
 ./target/release/recipes-mcp validate
 ./target/release/recipes-mcp index
+./target/release/recipes-mcp site
 ./target/release/recipes-mcp scale nihari 12
 ```
 
@@ -77,6 +79,32 @@ lydløst ud af listen.
 
 `--check` regenererer i hukommelsen og sammenligner; den skriver aldrig. Både
 `hooks/pre-commit` og CI kører den, så indekset ikke kan drive fra opskrifterne.
+
+## Site og GitHub Pages
+
+```sh
+recipes-mcp site                 # skriv ./site
+recipes-mcp site --out public    # eller et andet sted
+```
+
+Outputtet indeholder to ting per opskrift:
+
+- `<slug>.html` — genereret side, hvor frontmatteren er foldet ud til
+  ingrediensliste og fremgangsmåde med `{NNNN}` renderet
+- `<slug>.md` — opskriftens egen markdown, kopieret ordret
+
+plus `index.html`, en kopi af `INDEX.md` og en tom `.nojekyll`.
+
+`.nojekyll` er ikke pynt. Pages kører ellers Jekyll, og Jekyll behandler
+YAML-frontmatter som sidemetadata og renderer kun det, der står *under* den —
+opskrifterne har hele deres indhold ovenfor, så en rå Jekyll-udgivelse ville
+vise nihari som tre linjer prosa uden ingredienser og uden trin. Med
+`.nojekyll` serveres begge filer, som de er: HTML til at læse, markdown til at
+hente.
+
+`.github/workflows/pages.yml` bygger og deployer ved hver push til `main`. Den
+kører `validate` og `index --check` først, så en ugyldig opskrift eller et
+forældet indeks aldrig når ud på nettet.
 
 ## MCP-server
 
