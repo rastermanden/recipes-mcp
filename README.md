@@ -5,10 +5,12 @@ kan læse og skrive opskrifterne direkte.
 
 ```
 recipes/*.md          én opskrift per fil, YAML-frontmatter
+recipes/INDEX.md      genereret oversigt — rediger ikke i hånden
 src/model.rs          skemaet som Rust-typer
 src/parse.rs          frontmatter ind og ud
 src/validate.rs       reglerne
 src/scale.rs          skalering og {NNNN}-rendering
+src/index.rs          INDEX.md-generering
 src/store.rs          repo-IO og git-commit
 src/server.rs         MCP over stdio
 ```
@@ -19,6 +21,7 @@ src/server.rs         MCP over stdio
 cargo build --release
 cargo test
 ./target/release/recipes-mcp validate
+./target/release/recipes-mcp index
 ./target/release/recipes-mcp scale nihari 12
 ```
 
@@ -59,6 +62,26 @@ mangler.
 
 Exit-koder: `0` rent (advarsler tæller ikke), `1` fejl fundet, `2` brugs- eller
 IO-fejl.
+
+## Indeks
+
+`recipes/INDEX.md` er en genereret tabel — én række per opskrift med slug,
+titel, portioner, køkken, tags og den samlede timertid (summen af
+`steps[].timer_seconds`; trin uden timer tæller nul). Rækkerne er sorteret på
+slug, så diffs kun flytter sig, når opskrifterne gør.
+
+```sh
+recipes-mcp index            # skriv recipes/INDEX.md
+recipes-mcp index --check    # exit 1 hvis den er drevet fra opskrifterne
+```
+
+Filen er ikke en opskrift og valideres ikke som en. `parse::recipe_paths`
+springer den over på navn — ikke på "mangler frontmatter", for en opskrift med
+ødelagt frontmatter skal stadig fejle højlydt i stedet for at forsvinde
+lydløst ud af listen.
+
+`--check` regenererer i hukommelsen og sammenligner; den skriver aldrig. Både
+`hooks/pre-commit` og CI kører den, så indekset ikke kan drive fra opskrifterne.
 
 ## MCP-server
 
@@ -102,9 +125,10 @@ seks værktøjer, og `tools/call` med et `content`-array.
 ## Git-adfærd
 
 `save_recipe` skriver direkte til arbejdstræet og laver én commit per gemning
-(`Add <titel>` / `Update <titel>`). Slå fra med `--no-git`. Fejler committen,
-bliver filen liggende og advarslen går til stderr — skrivningen rulles ikke
-tilbage.
+(`Add <titel>` / `Update <titel>`). `INDEX.md` regenereres efter hver vellykket
+skrivning og kommer med i den samme commit. Slå git fra med `--no-git`. Fejler
+committen, bliver filen liggende og advarslen går til stderr — skrivningen
+rulles ikke tilbage.
 
 ## Hooks og CI
 
@@ -112,8 +136,9 @@ tilbage.
 git config core.hooksPath hooks
 ```
 
-`.github/workflows/validate.yml` kører `cargo test` og validerer alle opskrifter
-på hver push.
+Hooket kører `validate` og `index --check`, så en commit hverken kan bære en
+ugyldig opskrift eller et forældet indeks. `.github/workflows/validate.yml`
+kører de samme to ting plus `cargo test` på hver push og pull request.
 
 ## Om afhængighederne
 

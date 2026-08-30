@@ -11,6 +11,7 @@ git config core.hooksPath hooks
 
 cargo test          # 9 tests
 cargo run -- validate
+cargo run -- index
 cargo run -- scale nihari 12
 ```
 
@@ -26,10 +27,12 @@ Kræver Rust 1.88 eller nyere (edition 2024).
 
 ## Lukkede udeståender
 
-Punkt 1 til 4 i briefet er lukket:
+Punkt 1 til 5 i briefet er lukket:
 
 1. Tælleord rettet i `recipes/*.md` (nihari `0023`, laksa `0006`, `0023`, `0025`).
 2. Advarselsregel for utællelige navne uden tælleord — se `MASS_WORDS` og
    `COUNT_WORDS` i `src/model.rs`.
 3. Serveren kører på `rmcp` over stdio; navne og `inputSchema` er uændrede.
 4. `tsp`/`tbsp` normaliseres ved visning — se `normalize_unit` i `src/model.rs`.
+5. `recipes-mcp index` skriver `recipes/INDEX.md`; `--check` fanger drift og
+   kører i både `hooks/pre-commit` og CI.

@@ -1,3 +1,4 @@
+mod index;
 mod model;
 mod parse;
 mod scale;
@@ -14,14 +15,16 @@ recipes-mcp — structured recipe repo
 
 USAGE:
     recipes-mcp validate [--dir <path>]
+    recipes-mcp index    [--dir <path>] [--check]
     recipes-mcp serve    [--dir <path>] [--no-git]
     recipes-mcp scale <slug> <servings> [--dir <path>]
 
 OPTIONS:
     --dir <path>   Recipe directory (default: ./recipes)
+    --check        index: report drift instead of rewriting INDEX.md
     --no-git       Do not commit after a save
 
-Exit codes: 0 ok, 1 validation problems, 2 usage or IO error.
+Exit codes: 0 ok, 1 validation problems or index drift, 2 usage or IO error.
 ";
 
 fn main() -> ExitCode {
@@ -33,6 +36,7 @@ fn main() -> ExitCode {
 
     let mut dir = PathBuf::from("recipes");
     let mut git = true;
+    let mut check = false;
     let mut positional: Vec<String> = Vec::new();
 
     let mut i = 0;
@@ -49,6 +53,7 @@ fn main() -> ExitCode {
                 }
             }
             "--no-git" => git = false,
+            "--check" => check = true,
             other => positional.push(other.to_string()),
         }
         i += 1;
@@ -90,6 +95,38 @@ fn main() -> ExitCode {
                 ExitCode::from(2)
             }
         },
+        Some("index") => {
+            if check {
+                match store.index_is_current() {
+                    Ok(true) => {
+                        println!("{} is up to date", store.index_path().display());
+                        ExitCode::from(0)
+                    }
+                    Ok(false) => {
+                        println!(
+                            "{} is out of date — run `recipes-mcp index` and commit the result",
+                            store.index_path().display()
+                        );
+                        ExitCode::from(1)
+                    }
+                    Err(e) => {
+                        eprintln!("{}", e);
+                        ExitCode::from(2)
+                    }
+                }
+            } else {
+                match store.write_index() {
+                    Ok(path) => {
+                        println!("wrote {}", path.display());
+                        ExitCode::from(0)
+                    }
+                    Err(e) => {
+                        eprintln!("{}", e);
+                        ExitCode::from(2)
+                    }
+                }
+            }
+        }
         Some("serve") => match server::serve(store) {
             Ok(()) => ExitCode::from(0),
             Err(e) => {
@@ -121,11 +158,7 @@ fn main() -> ExitCode {
                     println!();
                     for (n, step) in scaled.steps.iter().enumerate() {
                         let timer = match step.timer_seconds {
-                            Some(s) if s >= 3600 && s % 3600 == 0 => format!(" [{} t]", s / 3600),
-                            Some(s) if s >= 3600 => {
-                                format!(" [{} t {} min]", s / 3600, (s % 3600) / 60)
-                            }
-                            Some(s) => format!(" [{} min]", s / 60),
+                            Some(s) => format!(" [{}]", model::format_duration(s)),
                             None => String::new(),
                         };
                         println!("{}. {}{}", n + 1, step.title, timer);

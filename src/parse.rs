@@ -80,14 +80,25 @@ pub fn load_file(path: &Path) -> Result<RecipeFile, ParseError> {
     parse_str(&raw, path)
 }
 
-/// Every `*.md` directly inside `dir`, sorted by filename.
+/// The generated index. It lives among the recipes but is not one, so every
+/// walk over the directory has to skip it.
+pub const INDEX_FILE: &str = "INDEX.md";
+
+/// Every `*.md` directly inside `dir`, sorted by filename, minus the generated
+/// index. Excluding it by name rather than by "has no frontmatter" is
+/// deliberate: a recipe whose frontmatter breaks must still fail validation
+/// loudly instead of quietly dropping out of the listing.
 pub fn recipe_paths(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
     let mut out = Vec::new();
     for entry in fs::read_dir(dir)? {
         let path = entry?.path();
-        if path.extension().and_then(|e| e.to_str()) == Some("md") {
-            out.push(path);
+        if path.extension().and_then(|e| e.to_str()) != Some("md") {
+            continue;
         }
+        if path.file_name().and_then(|n| n.to_str()) == Some(INDEX_FILE) {
+            continue;
+        }
+        out.push(path);
     }
     out.sort();
     Ok(out)

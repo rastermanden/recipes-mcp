@@ -1,3 +1,5 @@
 #!/bin/sh
 # Install with: git config core.hooksPath hooks
-exec cargo run --quiet -- validate --dir recipes
+set -e
+cargo run --quiet -- validate --dir recipes
+cargo run --quiet -- index --dir recipes --check

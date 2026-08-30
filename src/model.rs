@@ -152,6 +152,18 @@ pub fn format_amount(amount: f64) -> String {
     }
 }
 
+/// A duration as "3 t", "3 t 15 min" or "45 min". Seconds below a minute are
+/// dropped; zero renders as "0 min".
+pub fn format_duration(seconds: u64) -> String {
+    let hours = seconds / 3600;
+    let minutes = (seconds % 3600) / 60;
+    match (hours, minutes) {
+        (0, m) => format!("{} min", m),
+        (h, 0) => format!("{} t", h),
+        (h, m) => format!("{} t {} min", h, m),
+    }
+}
+
 impl Ingredient {
     /// "1,5 kg okseskank i skiver" / "2 store løg" (no unit for countables).
     /// Units are normalised for readability — see `normalize_unit`.

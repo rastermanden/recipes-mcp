@@ -1,8 +1,9 @@
+use crate::index;
 use crate::model::RecipeFile;
-use crate::parse::{self, load_file, recipe_paths, to_markdown};
+use crate::parse::{self, INDEX_FILE, load_file, recipe_paths, to_markdown};
 use crate::validate::{validate, Diagnostic, Severity};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
 
 pub struct Store {
@@ -90,10 +91,19 @@ impl Store {
         let existed = path.exists();
         fs::write(&path, markdown).map_err(|e| e.to_string())?;
 
+        // Regenerate the index from what is now on disk, so it ships in the
+        // same commit and can never drift from the recipes.
+        let mut staged = vec![path.clone()];
+        match self.write_index() {
+            Ok(index_path) => staged.push(index_path),
+            // The recipe is written; a stale index is worth reporting, not fatal.
+            Err(e) => eprintln!("warning: could not refresh {}: {}", INDEX_FILE, e),
+        }
+
         if self.git {
             let verb = if existed { "Update" } else { "Add" };
             let message = format!("{} {}", verb, file.recipe.title);
-            if let Err(e) = self.commit(&path, &message) {
+            if let Err(e) = self.commit(&staged, &message) {
                 // The file is written; a failed commit is worth reporting, not fatal.
                 eprintln!("warning: {}", e);
             }
@@ -101,13 +111,42 @@ impl Store {
         Ok(path)
     }
 
-    fn commit(&self, path: &Path, message: &str) -> Result<(), String> {
+    pub fn index_path(&self) -> PathBuf {
+        self.dir.join(INDEX_FILE)
+    }
+
+    /// The index as it should look for the recipes currently on disk.
+    pub fn index_content(&self) -> Result<String, String> {
+        Ok(index::render(&self.list()?))
+    }
+
+    /// Write `INDEX.md`, returning its path.
+    pub fn write_index(&self) -> Result<PathBuf, String> {
+        let path = self.index_path();
+        let content = self.index_content()?;
+        fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
+        fs::write(&path, content).map_err(|e| format!("{}: {}", path.display(), e))?;
+        Ok(path)
+    }
+
+    /// Compare the index on disk with a freshly generated one, without writing.
+    /// `Ok(true)` means it is up to date.
+    pub fn index_is_current(&self) -> Result<bool, String> {
+        let expected = self.index_content()?;
+        match fs::read_to_string(self.index_path()) {
+            Ok(actual) => Ok(actual == expected),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(format!("{}: {}", self.index_path().display(), e)),
+        }
+    }
+
+    fn commit(&self, paths: &[PathBuf], message: &str) -> Result<(), String> {
         let repo = self.dir.parent().unwrap_or(&self.dir);
         let add = Command::new("git")
             .arg("-C")
             .arg(repo)
             .arg("add")
-            .arg(path)
+            .args(paths)
             .output()
             .map_err(|e| format!("git add failed to start: {}", e))?;
         if !add.status.success() {
