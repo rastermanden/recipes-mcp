@@ -58,15 +58,30 @@ fn main() -> ExitCode {
 
     match positional.first().map(|s| s.as_str()) {
         Some("validate") => match store.validate_all() {
-            Ok((count, messages)) => {
-                if messages.is_empty() {
-                    println!("{} recipe(s) checked, no problems", count);
+            Ok((count, diags)) => {
+                for d in &diags {
+                    println!("{}", d);
+                }
+                let (errors, warnings) = validate::tally(&diags);
+                if !diags.is_empty() {
+                    println!();
+                }
+                // Only errors fail the run; warnings are advisory.
+                if errors == 0 {
+                    if warnings == 0 {
+                        println!("{} recipe(s) checked, no problems", count);
+                    } else {
+                        println!(
+                            "{} recipe(s) checked, no problems, {} warning(s)",
+                            count, warnings
+                        );
+                    }
                     ExitCode::from(0)
                 } else {
-                    for m in &messages {
-                        println!("{}", m);
-                    }
-                    println!("\n{} recipe(s) checked, {} problem(s)", count, messages.len());
+                    println!(
+                        "{} recipe(s) checked, {} problem(s), {} warning(s)",
+                        count, errors, warnings
+                    );
                     ExitCode::from(1)
                 }
             }

@@ -30,9 +30,8 @@ ingredients:
     name: fed hvidløg, hakket
     amount: 2
   - id: "0006"
-    name: ingefær, fintrevet
+    name: cm ingefær, fintrevet
     amount: 2
-    note: ca. 2 cm
   - id: "0007"
     name: stængel citrongræs, kun den hvide del, revet
     amount: 1
@@ -98,14 +97,14 @@ ingredients:
     amount: 1
     unit: tbsp
   - id: "0023"
-    name: frisk koriander
+    name: håndfuld frisk koriander
     amount: 1
     note: til pynt
   - id: "0024"
     name: lime, i både
     amount: 1
   - id: "0025"
-    name: stegte løg
+    name: håndfuld stegte løg
     amount: 1
     note: crispy fried shallots, til pynt
   - id: "0026"

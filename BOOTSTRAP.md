@@ -14,7 +14,7 @@ cargo run -- validate
 cargo run -- scale nihari 12
 ```
 
-Derefter er briefet til Claude Code gyldigt — punkt 1 til 4 i den rækkefølge.
+Kræver Rust 1.88 eller nyere (edition 2024).
 
 ## Hvad der allerede virker
 
@@ -24,7 +24,11 @@ Derefter er briefet til Claude Code gyldigt — punkt 1 til 4 i den rækkefølge
 - `hooks/pre-commit` blokerer commits med ugyldige opskrifter
 - `.github/workflows/validate.yml` kører det samme i CI
 
-## Kendte udeståender
+## Lukkede udeståender
 
-Se punkt 1 til 4 i briefet. Punkt 1 er en datafejl i de to opskrifter,
-ikke en kodefejl — tælleord mangler i `name` på stykvarer uden `unit`.
+Punkt 1 til 4 i briefet er lukket:
+
+1. Tælleord rettet i `recipes/*.md` (nihari `0023`, laksa `0006`, `0023`, `0025`).
+2. Advarselsregel for stykvarer uden tælleord — se `COUNT_WORDS` i `src/model.rs`.
+3. Serveren kører på `rmcp` over stdio; navne og `inputSchema` er uændrede.
+4. `tsp`/`tbsp` normaliseres ved visning — se `normalize_unit` i `src/model.rs`.

@@ -8,6 +8,45 @@ pub const UNITS: &[&str] = &[
     "g", "kg", "ml", "l", "tsp", "tbsp", "cup", "fl_oz", "oz", "lb", "pinch",
 ];
 
+/// Counting words allowed at the start of a unit-less ingredient's `name`.
+/// Deliberately small — extend it when a recipe needs a word that is missing.
+pub const COUNT_WORDS: &[&str] = &[
+    "fed", "stk", "store", "små", "stængel", "håndfuld", "cm", "dåse", "pose", "bundt",
+];
+
+/// True if `name` opens with one of `COUNT_WORDS`. Case-insensitive, and
+/// punctuation around the first word is ignored ("fed, hakket" still counts).
+pub fn starts_with_count_word(name: &str) -> bool {
+    let first = name
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .trim_matches(|c: char| !c.is_alphanumeric())
+        .to_lowercase();
+    COUNT_WORDS.contains(&first.as_str())
+}
+
+/// Display-only unit normalisation: a pile of small spoons reads badly once a
+/// recipe is scaled up. `tsp` folds into `tbsp` at 3 or more, `tbsp` into `ml`
+/// at 4 or more, so "6 tbsp" at 4x servings shows as "360 ml" instead of
+/// "24 tbsp". Idempotent, and never applied to what is written to disk.
+pub fn normalize_unit(amount: f64, unit: Option<&str>) -> (f64, Option<String>) {
+    let mut unit = match unit {
+        Some(u) => u.to_string(),
+        None => return (amount, None),
+    };
+    let mut amount = amount;
+    if unit == "tsp" && amount >= 3.0 {
+        amount /= 3.0; // 3 tsp = 1 tbsp
+        unit = "tbsp".to_string();
+    }
+    if unit == "tbsp" && amount >= 4.0 {
+        amount *= 15.0; // 1 tbsp = 15 ml
+        unit = "ml".to_string();
+    }
+    (amount, Some(unit))
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Ingredient {
     pub id: String,
@@ -80,9 +119,11 @@ pub fn format_amount(amount: f64) -> String {
 
 impl Ingredient {
     /// "1,5 kg okseskank i skiver" / "2 store løg" (no unit for countables).
+    /// Units are normalised for readability — see `normalize_unit`.
     pub fn render(&self, factor: f64) -> String {
-        let amount = format_amount(self.amount * factor);
-        match &self.unit {
+        let (amount, unit) = normalize_unit(self.amount * factor, self.unit.as_deref());
+        let amount = format_amount(amount);
+        match unit {
             Some(u) => format!("{} {} {}", amount, u, self.name),
             None => format!("{} {}", amount, self.name),
         }

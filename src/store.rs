@@ -1,6 +1,6 @@
 use crate::model::RecipeFile;
 use crate::parse::{self, load_file, recipe_paths, to_markdown};
-use crate::validate::validate;
+use crate::validate::{validate, Diagnostic, Severity};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -70,15 +70,20 @@ impl Store {
         let path = self.path_for(&file.recipe.slug);
         let markdown = to_markdown(file)?;
 
+        // Errors block the write; warnings are advisory and only reported.
         let diags = validate(&file.recipe, &path, &markdown);
-        if !diags.is_empty() {
-            let joined: Vec<String> = diags.iter().map(|d| d.to_string()).collect();
+        let errors: Vec<&Diagnostic> = diags.iter().filter(|d| d.is_error()).collect();
+        if !errors.is_empty() {
+            let joined: Vec<String> = errors.iter().map(|d| d.to_string()).collect();
             return Err(format!(
                 "refusing to write {} — {} problem(s):\n{}",
                 path.display(),
-                diags.len(),
+                errors.len(),
                 joined.join("\n")
             ));
+        }
+        for d in diags.iter().filter(|d| !d.is_error()) {
+            eprintln!("{}", d);
         }
 
         fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
@@ -129,29 +134,37 @@ impl Store {
     }
 
     /// Validate every file in the directory. Returns (files_checked, diagnostics).
-    pub fn validate_all(&self) -> Result<(usize, Vec<String>), String> {
+    /// Read and parse failures come back as errors so callers only inspect
+    /// `Diagnostic::severity` to decide the exit code.
+    pub fn validate_all(&self) -> Result<(usize, Vec<Diagnostic>), String> {
         let paths = recipe_paths(&self.dir).map_err(|e| {
             format!("cannot read {}: {}", self.dir.display(), e)
         })?;
-        let mut messages = Vec::new();
+        let mut diags = Vec::new();
         let count = paths.len();
         for p in &paths {
             let raw = match fs::read_to_string(p) {
                 Ok(r) => r,
                 Err(e) => {
-                    messages.push(format!("{}: cannot read: {}", p.display(), e));
+                    diags.push(Diagnostic {
+                        file: p.clone(),
+                        line: None,
+                        message: format!("cannot read: {}", e),
+                        severity: Severity::Error,
+                    });
                     continue;
                 }
             };
             match parse::parse_str(&raw, p) {
-                Ok(file) => {
-                    for d in validate(&file.recipe, p, &raw) {
-                        messages.push(d.to_string());
-                    }
-                }
-                Err(e) => messages.push(e.to_string()),
+                Ok(file) => diags.extend(validate(&file.recipe, p, &raw)),
+                Err(e) => diags.push(Diagnostic {
+                    file: e.file,
+                    line: e.line,
+                    message: e.message,
+                    severity: Severity::Error,
+                }),
             }
         }
-        Ok((count, messages))
+        Ok((count, diags))
     }
 }

@@ -29,6 +29,11 @@ Se `SCHEMA.md`. Kort version: `schema_version`, `title`, `slug`, `servings`,
 og trinnene refererer ingredienser med `{0001}`. Det er referencerne, der gør
 skalering mulig — ændrer man `servings`, følger mængderne inde i teksten med.
 
+Ved visning normaliseres små rummål, så opskaleringer bliver til at læse:
+`tsp` bliver til `tbsp` fra 3 og op, `tbsp` bliver til `ml` fra 4 og op. "1,5 tbsp
+olie" ved 4x portioner vises altså som "90 ml olie". Det sker kun i output —
+filerne på disken rører det aldrig.
+
 ## Regler validatoren håndhæver
 
 - `schema_version` findes og er 1
@@ -41,7 +46,14 @@ skalering mulig — ændrer man `servings`, følger mængderne inde i teksten me
 Den sidste er den, du får brug for. Den fanger den fejl man altid laver: tilføje
 en ingrediens og glemme at skrive den ind i fremgangsmåden.
 
-Exit-koder: `0` rent, `1` problemer fundet, `2` brugs- eller IO-fejl.
+Derudover én **advarsel** (ikke en fejl): en ingrediens uden `unit` er en
+stykvare, så tælleordet skal stå i `name`. Står der ikke et af ordene i
+`COUNT_WORDS` (`src/model.rs`) forrest, siger validatoren til — ellers ender man
+med "2 ingefær" når opskriften skaleres. Listen er med vilje kort; udvid den, når
+en opskrift har brug for et ord, der mangler.
+
+Exit-koder: `0` rent (advarsler tæller ikke), `1` fejl fundet, `2` brugs- eller
+IO-fejl.
 
 ## MCP-server
 
@@ -68,6 +80,20 @@ Værktøjer: `list_recipes`, `get_recipe`, `search_recipes`, `scale_recipe`,
 `save_recipe` validerer **før** den skriver. En ugyldig opskrift når aldrig
 disken, og fejlen kommer tilbage som `isError` med fil og linjenummer.
 
+Serveren kan efterprøves i hånden med den almindelige MCP-håndtryksekvens:
+
+```sh
+printf '%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"probe","version":"0"}}}' \
+  '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+  '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}' \
+  '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"validate_repo","arguments":{}}}' \
+  | ./target/release/recipes-mcp serve --dir recipes
+```
+
+`initialize` skal svare med `serverInfo.name` = `recipes`, `tools/list` med de
+seks værktøjer, og `tools/call` med et `content`-array.
+
 ## Git-adfærd
 
 `save_recipe` skriver direkte til arbejdstræet og laver én commit per gemning
@@ -86,13 +112,12 @@ på hver push.
 
 ## Om afhængighederne
 
-Serveren taler MCP som almindelig JSON-RPC over stdio i stedet for at bruge
-`rmcp`. Grunden er praktisk: `rmcp` 3.x kræver Rust 1.88 og edition 2024, og
-denne kode er bygget og testet på 1.75. Vil du skifte, er det ét filbytte —
-`server.rs` er en tynd skal over `Store`, og ingen anden fil kender til
-protokollen. Sæt `edition = "2024"` i `Cargo.toml`, tilføj `rmcp` med
-features `["server", "transport-io", "macros"]`, og lad hvert værktøj kalde den
-tilsvarende `Store`-metode.
+Serveren bygger på [`rmcp`](https://crates.io/crates/rmcp) med features
+`["server", "transport-io", "macros"]` og kører på tokio over stdio. Det kræver
+Rust 1.88 og `edition = "2024"` — derfor `rust-version = "1.88"` i `Cargo.toml`.
+Versionerne er caret-ranges; de var tidligere pinnet med `=` for at holde koden
+på 1.75, og det behov er væk.
 
-Versionerne i `Cargo.toml` er pinnet med `=` af samme grund. Har du en nyere
-toolchain, kan du løsne dem til caret-ranges.
+`server.rs` er stadig en tynd skal over `Store`, og ingen anden fil kender til
+protokollen. Værktøjsnavne og `inputSchema` er uændrede fra den håndrullede
+JSON-RPC-server, så registrerede klienter mærker ikke skiftet.

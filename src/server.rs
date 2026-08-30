@@ -1,145 +1,128 @@
-//! Minimal MCP server over stdio, spoken as plain JSON-RPC 2.0.
+//! MCP server built on `rmcp` over stdio.
 //!
-//! Only the three methods a tool server needs: `initialize`, `tools/list` and
-//! `tools/call`. Swapping this file for the `rmcp` crate later touches nothing
-//! else — every tool below is a thin wrapper over `Store`.
+//! The tool names, descriptions and input schemas are the same ones the
+//! hand-rolled JSON-RPC server exposed — only the protocol plumbing changed.
+//! Every tool is still a thin wrapper over `Store`, so no other module knows
+//! that MCP exists.
 
 use crate::model::RecipeFile;
 use crate::scale::scale;
 use crate::store::Store;
-use serde_json::{json, Value};
-use std::io::{BufRead, Write};
+use crate::validate::tally;
+use rmcp::{
+    ErrorData as McpError, RoleServer, ServerHandler, ServiceExt,
+    model::{
+        CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
+        JsonObject, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerInfo, Tool,
+    },
+    service::RequestContext,
+    transport::stdio,
+};
+use serde_json::{Value, json};
+use std::sync::Arc;
 
-const DEFAULT_PROTOCOL: &str = "2025-06-18";
+struct RecipesServer {
+    store: Store,
+}
 
 pub fn serve(store: Store) -> std::io::Result<()> {
-    let stdin = std::io::stdin();
-    let mut stdout = std::io::stdout();
-
-    for line in stdin.lock().lines() {
-        let line = line?;
-        if line.trim().is_empty() {
-            continue;
-        }
-        let request: Value = match serde_json::from_str(&line) {
-            Ok(v) => v,
-            Err(e) => {
-                write(&mut stdout, &error_response(Value::Null, -32700, &format!("parse error: {}", e)))?;
-                continue;
-            }
-        };
-
-        let id = request.get("id").cloned();
-        let method = request.get("method").and_then(|m| m.as_str()).unwrap_or("");
-        let params = request.get("params").cloned().unwrap_or(json!({}));
-
-        // Notifications carry no id and get no response.
-        if id.is_none() {
-            continue;
-        }
-        let id = id.unwrap();
-
-        let response = match method {
-            "initialize" => {
-                let protocol = params
-                    .get("protocolVersion")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or(DEFAULT_PROTOCOL)
-                    .to_string();
-                ok_response(
-                    id,
-                    json!({
-                        "protocolVersion": protocol,
-                        "capabilities": { "tools": {} },
-                        "serverInfo": { "name": "recipes", "version": env!("CARGO_PKG_VERSION") }
-                    }),
-                )
-            }
-            "ping" => ok_response(id, json!({})),
-            "tools/list" => ok_response(id, json!({ "tools": tool_definitions() })),
-            "tools/call" => {
-                let name = params.get("name").and_then(|n| n.as_str()).unwrap_or("");
-                let args = params.get("arguments").cloned().unwrap_or(json!({}));
-                match call_tool(&store, name, &args) {
-                    Ok(text) => ok_response(id, tool_result(&text, false)),
-                    Err(text) => ok_response(id, tool_result(&text, true)),
-                }
-            }
-            other => error_response(id, -32601, &format!("unknown method `{}`", other)),
-        };
-
-        write(&mut stdout, &response)?;
-    }
-    Ok(())
-}
-
-fn write(out: &mut std::io::Stdout, value: &Value) -> std::io::Result<()> {
-    writeln!(out, "{}", value)?;
-    out.flush()
-}
-
-fn ok_response(id: Value, result: Value) -> Value {
-    json!({ "jsonrpc": "2.0", "id": id, "result": result })
-}
-
-fn error_response(id: Value, code: i32, message: &str) -> Value {
-    json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
-}
-
-fn tool_result(text: &str, is_error: bool) -> Value {
-    json!({
-        "content": [{ "type": "text", "text": text }],
-        "isError": is_error
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?;
+    runtime.block_on(async move {
+        let service = RecipesServer { store }
+            .serve(stdio())
+            .await
+            .map_err(std::io::Error::other)?;
+        service.waiting().await.map_err(std::io::Error::other)?;
+        Ok(())
     })
 }
 
-fn tool_definitions() -> Value {
-    json!([
-        {
-            "name": "list_recipes",
-            "description": "List every recipe in the repo with slug, title, servings, cuisine and tags. Optionally filter by tag or cuisine.",
-            "inputSchema": {
+impl ServerHandler for RecipesServer {
+    fn get_info(&self) -> ServerInfo {
+        ServerInfo::new(ServerCapabilities::builder().enable_tools().build())
+            .with_server_info(Implementation::new("recipes", env!("CARGO_PKG_VERSION")))
+    }
+
+    async fn list_tools(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListToolsResult, McpError> {
+        Ok(ListToolsResult::with_all_items(tool_definitions()))
+    }
+
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, McpError> {
+        let args = request.arguments.map(Value::Object).unwrap_or_else(|| json!({}));
+        // A failing tool is a result with `isError`, not a protocol error — the
+        // caller needs to read the validation message.
+        Ok(match dispatch(&self.store, request.name.as_ref(), &args) {
+            Ok(text) => CallToolResult::success(vec![ContentBlock::text(text)]).into(),
+            Err(text) => CallToolResult::error(vec![ContentBlock::text(text)]).into(),
+        })
+    }
+}
+
+/// `json!` always yields an object here; the schemas below are literals.
+fn schema(value: Value) -> Arc<JsonObject> {
+    match value {
+        Value::Object(map) => Arc::new(map),
+        _ => unreachable!("tool input schemas are JSON objects"),
+    }
+}
+
+fn tool_definitions() -> Vec<Tool> {
+    vec![
+        Tool::new(
+            "list_recipes",
+            "List every recipe in the repo with slug, title, servings, cuisine and tags. Optionally filter by tag or cuisine.",
+            schema(json!({
                 "type": "object",
                 "properties": {
                     "tag": { "type": "string", "description": "Only recipes carrying this tag." },
                     "cuisine": { "type": "string", "description": "Only recipes of this cuisine." }
                 }
-            }
-        },
-        {
-            "name": "get_recipe",
-            "description": "Full structured recipe for one slug: ingredients, steps, timers, notes and the prose body.",
-            "inputSchema": {
+            })),
+        ),
+        Tool::new(
+            "get_recipe",
+            "Full structured recipe for one slug: ingredients, steps, timers, notes and the prose body.",
+            schema(json!({
                 "type": "object",
                 "properties": { "slug": { "type": "string" } },
                 "required": ["slug"]
-            }
-        },
-        {
-            "name": "search_recipes",
-            "description": "Free-text search across titles, tags, cuisine and ingredient names.",
-            "inputSchema": {
+            })),
+        ),
+        Tool::new(
+            "search_recipes",
+            "Free-text search across titles, tags, cuisine and ingredient names.",
+            schema(json!({
                 "type": "object",
                 "properties": { "query": { "type": "string" } },
                 "required": ["query"]
-            }
-        },
-        {
-            "name": "scale_recipe",
-            "description": "Return a recipe rescaled to a target number of servings, with the {NNNN} references in each step rendered at the new quantities.",
-            "inputSchema": {
+            })),
+        ),
+        Tool::new(
+            "scale_recipe",
+            "Return a recipe rescaled to a target number of servings, with the {NNNN} references in each step rendered at the new quantities.",
+            schema(json!({
                 "type": "object",
                 "properties": {
                     "slug": { "type": "string" },
                     "servings": { "type": "number", "description": "Target servings." }
                 },
                 "required": ["slug", "servings"]
-            }
-        },
-        {
-            "name": "save_recipe",
-            "description": "Create or overwrite a recipe. The payload is validated first; an invalid recipe is rejected and nothing is written.",
-            "inputSchema": {
+            })),
+        ),
+        Tool::new(
+            "save_recipe",
+            "Create or overwrite a recipe. The payload is validated first; an invalid recipe is rejected and nothing is written.",
+            schema(json!({
                 "type": "object",
                 "properties": {
                     "recipe": {
@@ -152,17 +135,17 @@ fn tool_definitions() -> Value {
                     }
                 },
                 "required": ["recipe"]
-            }
-        },
-        {
-            "name": "validate_repo",
-            "description": "Run every validation rule across all recipe files and report the problems found.",
-            "inputSchema": { "type": "object", "properties": {} }
-        }
-    ])
+            })),
+        ),
+        Tool::new(
+            "validate_repo",
+            "Run every validation rule across all recipe files and report the problems found.",
+            schema(json!({ "type": "object", "properties": {} })),
+        ),
+    ]
 }
 
-fn call_tool(store: &Store, name: &str, args: &Value) -> Result<String, String> {
+fn dispatch(store: &Store, name: &str, args: &Value) -> Result<String, String> {
     match name {
         "list_recipes" => {
             let tag = args.get("tag").and_then(|v| v.as_str());
@@ -229,17 +212,19 @@ fn call_tool(store: &Store, name: &str, args: &Value) -> Result<String, String> 
             Ok(format!("wrote {}", path.display()))
         }
         "validate_repo" => {
-            let (count, messages) = store.validate_all()?;
-            if messages.is_empty() {
-                Ok(format!("{} recipe(s) checked, no problems", count))
-            } else {
-                Ok(format!(
-                    "{} recipe(s) checked, {} problem(s):\n{}",
-                    count,
-                    messages.len(),
-                    messages.join("\n")
-                ))
+            let (count, diags) = store.validate_all()?;
+            if diags.is_empty() {
+                return Ok(format!("{} recipe(s) checked, no problems", count));
             }
+            let (errors, warnings) = tally(&diags);
+            let lines: Vec<String> = diags.iter().map(|d| d.to_string()).collect();
+            Ok(format!(
+                "{} recipe(s) checked, {} problem(s), {} warning(s):\n{}",
+                count,
+                errors,
+                warnings,
+                lines.join("\n")
+            ))
         }
         other => Err(format!("unknown tool `{}`", other)),
     }

@@ -93,8 +93,9 @@ ingredients:
     name: laurbærblade
     amount: 2
   - id: "0023"
-    name: stort stykke frisk ingefær, i fine strimler
-    amount: 1
+    name: frisk ingefær, i fine strimler
+    amount: 200
+    unit: g
   - id: "0024"
     name: grønne chili, snittet
     amount: 3

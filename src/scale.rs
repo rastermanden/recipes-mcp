@@ -1,4 +1,4 @@
-use crate::model::Recipe;
+use crate::model::{normalize_unit, Recipe};
 
 /// Every `{NNNN}` reference in `text`, in order, duplicates included.
 pub fn references(text: &str) -> Vec<String> {
@@ -70,8 +70,12 @@ pub fn scale(recipe: &Recipe, target: f64) -> Result<Recipe, String> {
 
     let mut scaled = recipe.clone();
     scaled.servings = target;
+    // Display artefact only — this Recipe is rendered, never written back, so the
+    // normalised units here stay out of the files on disk.
     for ing in &mut scaled.ingredients {
-        ing.amount *= factor;
+        let (amount, unit) = normalize_unit(ing.amount * factor, ing.unit.as_deref());
+        ing.amount = amount;
+        ing.unit = unit;
     }
     // Render against the *original* so amounts are computed once, not twice.
     for (i, step) in recipe.steps.iter().enumerate() {
