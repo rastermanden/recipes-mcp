@@ -4,5 +4,6 @@
 
 | slug | titel | portioner | køkken | tags | samlet tid |
 | --- | --- | --- | --- | --- | --- |
+| hytteostgratin | Hytteostgratin med blomkål og skinke | 4 | dansk | gratin, ovnret, lavkarbo, protein | 42 min |
 | laksa | Laksa Nudelsuppe | 2 | malaysisk | suppe, nudler, kokos, hurtig | 1 t 3 min |
 | nihari | Pakistansk Nihari | 6 | pakistansk | gryderet, langtidssimret, okse | 3 t 55 min |
