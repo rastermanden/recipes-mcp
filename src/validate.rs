@@ -1,4 +1,4 @@
-use crate::model::{starts_with_count_word, Recipe, COUNT_WORDS, SCHEMA_VERSION, UNITS};
+use crate::model::{needs_count_word, Recipe, COUNT_WORDS, SCHEMA_VERSION, UNITS};
 use crate::parse::find_line;
 use crate::scale::references;
 use std::collections::HashSet;
@@ -178,18 +178,20 @@ pub fn validate(recipe: &Recipe, path: &Path, raw: &str) -> Vec<Diagnostic> {
         }
     }
 
-    // Advisory: a unit-less ingredient is a countable, so its name has to carry
-    // the counting noun. Without one, scaling renders "2 ingefær".
+    // Advisory: a unit-less ingredient is counted, so a name that rests on an
+    // uncountable word has to carry a counting word. Otherwise scaling renders
+    // "2 ingefær". Names that are countable on their own ("8 nelliker") are
+    // fine and deliberately not flagged.
     for ing in &recipe.ingredients {
-        if ing.unit.is_none() && !starts_with_count_word(&ing.name) {
+        if ing.unit.is_none() && needs_count_word(&ing.name) {
             let anchor = format!("id: \"{}\"", ing.id);
             push(
                 Severity::Warning,
                 at(&anchor).or_else(|| at(&ing.name)),
                 format!(
-                    "ingredient `{}` ({}) has no unit and its name does not start with \
-                     a counting word — add one ({}) or give the ingredient a unit, or \
-                     scaling will read as `{}`",
+                    "ingredient `{}` ({}) has no unit and names something uncountable \
+                     — put a counting word in front ({}) or give it a unit, or scaling \
+                     will read as `{}`",
                     ing.id,
                     ing.name,
                     COUNT_WORDS.join(", "),

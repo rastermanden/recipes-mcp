@@ -46,11 +46,16 @@ filerne på disken rører det aldrig.
 Den sidste er den, du får brug for. Den fanger den fejl man altid laver: tilføje
 en ingrediens og glemme at skrive den ind i fremgangsmåden.
 
-Derudover én **advarsel** (ikke en fejl): en ingrediens uden `unit` er en
-stykvare, så tælleordet skal stå i `name`. Står der ikke et af ordene i
-`COUNT_WORDS` (`src/model.rs`) forrest, siger validatoren til — ellers ender man
-med "2 ingefær" når opskriften skaleres. Listen er med vilje kort; udvid den, når
-en opskrift har brug for et ord, der mangler.
+Derudover én **advarsel** (ikke en fejl): en ingrediens uden `unit` bliver talt,
+så hviler navnet på et utælleligt ord, skal der stå et tælleord foran. "stegte
+løg" og "frisk koriander" giver en advarsel, "håndfuld stegte løg" og "store løg"
+gør ikke — ellers ender man med "4 koriander", når opskriften skaleres.
+
+To korte lister i `src/model.rs` styrer det: `MASS_WORDS` (utællelige ord som
+ingefær, koriander, løg) og `COUNT_WORDS` (fed, stk, håndfuld, cm …). Navne, der
+er tællelige i sig selv — "8 nelliker", "3 chili" — rammes ikke, og hører ikke
+hjemme i `MASS_WORDS`. Udvid listerne, når en opskrift har brug for et ord, der
+mangler.
 
 Exit-koder: `0` rent (advarsler tæller ikke), `1` fejl fundet, `2` brugs- eller
 IO-fejl.

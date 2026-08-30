@@ -92,3 +92,16 @@ fn unknown_slug_fails_cleanly() {
     assert_eq!(code, 2);
     assert!(out.contains("no recipe with slug"), "{}", out);
 }
+
+#[test]
+fn countable_name_warns_without_failing() {
+    let (out, code) = run(&["validate", "--dir", &fixture_dir("countable")]);
+    // The whole point of a warning: it must not fail the run.
+    assert_eq!(code, 0, "expected clean exit, got:\n{}", out);
+    assert!(out.contains("warning:"), "{}", out);
+    // `0001` is "stegte løg" — an uncountable name with no counting word.
+    assert!(out.contains("0001"), "{}", out);
+    // `0002` is "nelliker", countable on its own, and must not be flagged.
+    assert!(!out.contains("0002"), "{}", out);
+    assert!(out.contains("1 warning(s)"), "{}", out);
+}

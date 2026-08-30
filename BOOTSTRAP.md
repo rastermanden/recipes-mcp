@@ -29,6 +29,7 @@ Kræver Rust 1.88 eller nyere (edition 2024).
 Punkt 1 til 4 i briefet er lukket:
 
 1. Tælleord rettet i `recipes/*.md` (nihari `0023`, laksa `0006`, `0023`, `0025`).
-2. Advarselsregel for stykvarer uden tælleord — se `COUNT_WORDS` i `src/model.rs`.
+2. Advarselsregel for utællelige navne uden tælleord — se `MASS_WORDS` og
+   `COUNT_WORDS` i `src/model.rs`.
 3. Serveren kører på `rmcp` over stdio; navne og `inputSchema` er uændrede.
 4. `tsp`/`tbsp` normaliseres ved visning — se `normalize_unit` i `src/model.rs`.

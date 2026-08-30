@@ -8,22 +8,57 @@ pub const UNITS: &[&str] = &[
     "g", "kg", "ml", "l", "tsp", "tbsp", "cup", "fl_oz", "oz", "lb", "pinch",
 ];
 
-/// Counting words allowed at the start of a unit-less ingredient's `name`.
+/// Counting words that make an uncountable ingredient countable.
 /// Deliberately small — extend it when a recipe needs a word that is missing.
 pub const COUNT_WORDS: &[&str] = &[
     "fed", "stk", "store", "små", "stængel", "håndfuld", "cm", "dåse", "pose", "bundt",
 ];
 
-/// True if `name` opens with one of `COUNT_WORDS`. Case-insensitive, and
-/// punctuation around the first word is ignored ("fed, hakket" still counts).
+/// Ingredient words you cannot put a bare number in front of. A unit-less
+/// ingredient built on one of these needs a counting word ahead of it, or
+/// scaling reads as "4 koriander". Also deliberately small — most ingredients
+/// are countable on their own ("8 nelliker", "3 chili") and belong nowhere near
+/// this list.
+pub const MASS_WORDS: &[&str] = &[
+    "ingefær",
+    "hvidløg",
+    "løg",
+    "koriander",
+    "persille",
+    "dild",
+    "mynte",
+    "basilikum",
+    "purløg",
+    "citrongræs",
+];
+
+/// Lower-cased words of `name` with surrounding punctuation stripped, so
+/// "løg, tyndt snittet" yields ["løg", "tyndt", "snittet"].
+fn words(name: &str) -> Vec<String> {
+    name.split_whitespace()
+        .map(|w| {
+            w.trim_matches(|c: char| !c.is_alphanumeric())
+                .to_lowercase()
+        })
+        .collect()
+}
+
+/// True if `name` opens with one of `COUNT_WORDS`.
 pub fn starts_with_count_word(name: &str) -> bool {
-    let first = name
-        .split_whitespace()
-        .next()
-        .unwrap_or("")
-        .trim_matches(|c: char| !c.is_alphanumeric())
-        .to_lowercase();
-    COUNT_WORDS.contains(&first.as_str())
+    words(name)
+        .first()
+        .is_some_and(|w| COUNT_WORDS.contains(&w.as_str()))
+}
+
+/// True when a unit-less `name` rests on an uncountable word without a counting
+/// word in front of it: "stegte løg" and "frisk koriander" qualify, while
+/// "håndfuld stegte løg" and "store løg" do not. Matching is per whole word, so
+/// the compounds "korianderfrø" and "ingefær-hvidløgspasta" are left alone.
+pub fn needs_count_word(name: &str) -> bool {
+    let rests_on_mass_noun = words(name)
+        .iter()
+        .any(|w| MASS_WORDS.contains(&w.as_str()));
+    rests_on_mass_noun && !starts_with_count_word(name)
 }
 
 /// Display-only unit normalisation: a pile of small spoons reads badly once a
