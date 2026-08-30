@@ -4,7 +4,7 @@ title: Hytteostgratin med blomkål og skinke
 slug: hytteostgratin
 servings: 4
 cuisine: dansk
-tags: [gratin, ovnret, lavkarbo, protein]
+tags: [gratin, ovnret, low carb, protein]
 source: https://www.madbanditten.dk/hytteostgratin-med-blomkaal-og-skinke/
 source_author: Jane Faerber, Madbanditten
 description: >-
