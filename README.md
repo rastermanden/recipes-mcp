@@ -32,11 +32,6 @@ Se `SCHEMA.md`. Kort version: `schema_version`, `title`, `slug`, `servings`,
 og trinnene refererer ingredienser med `{0001}`. Det er referencerne, der gør
 skalering mulig — ændrer man `servings`, følger mængderne inde i teksten med.
 
-Ved visning normaliseres små rummål, så opskaleringer bliver til at læse:
-`tsp` bliver til `tbsp` fra 3 og op, `tbsp` bliver til `ml` fra 4 og op. "1,5 tbsp
-olie" ved 4x portioner vises altså som "90 ml olie". Det sker kun i output —
-filerne på disken rører det aldrig.
-
 ## Regler validatoren håndhæver
 
 - `schema_version` findes og er 1
