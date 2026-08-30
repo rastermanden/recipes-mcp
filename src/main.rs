@@ -1,0 +1,136 @@
+mod model;
+mod parse;
+mod scale;
+mod server;
+mod store;
+mod validate;
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+use store::Store;
+
+const USAGE: &str = "\
+recipes-mcp — structured recipe repo
+
+USAGE:
+    recipes-mcp validate [--dir <path>]
+    recipes-mcp serve    [--dir <path>] [--no-git]
+    recipes-mcp scale <slug> <servings> [--dir <path>]
+
+OPTIONS:
+    --dir <path>   Recipe directory (default: ./recipes)
+    --no-git       Do not commit after a save
+
+Exit codes: 0 ok, 1 validation problems, 2 usage or IO error.
+";
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.is_empty() || args[0] == "-h" || args[0] == "--help" {
+        print!("{}", USAGE);
+        return ExitCode::from(0);
+    }
+
+    let mut dir = PathBuf::from("recipes");
+    let mut git = true;
+    let mut positional: Vec<String> = Vec::new();
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--dir" => {
+                i += 1;
+                match args.get(i) {
+                    Some(v) => dir = PathBuf::from(v),
+                    None => {
+                        eprintln!("--dir needs a path");
+                        return ExitCode::from(2);
+                    }
+                }
+            }
+            "--no-git" => git = false,
+            other => positional.push(other.to_string()),
+        }
+        i += 1;
+    }
+
+    let store = Store::new(dir, git);
+
+    match positional.first().map(|s| s.as_str()) {
+        Some("validate") => match store.validate_all() {
+            Ok((count, messages)) => {
+                if messages.is_empty() {
+                    println!("{} recipe(s) checked, no problems", count);
+                    ExitCode::from(0)
+                } else {
+                    for m in &messages {
+                        println!("{}", m);
+                    }
+                    println!("\n{} recipe(s) checked, {} problem(s)", count, messages.len());
+                    ExitCode::from(1)
+                }
+            }
+            Err(e) => {
+                eprintln!("{}", e);
+                ExitCode::from(2)
+            }
+        },
+        Some("serve") => match server::serve(store) {
+            Ok(()) => ExitCode::from(0),
+            Err(e) => {
+                eprintln!("{}", e);
+                ExitCode::from(2)
+            }
+        },
+        Some("scale") => {
+            let slug = match positional.get(1) {
+                Some(s) => s,
+                None => {
+                    eprintln!("scale needs a slug");
+                    return ExitCode::from(2);
+                }
+            };
+            let servings: f64 = match positional.get(2).and_then(|s| s.parse().ok()) {
+                Some(v) => v,
+                None => {
+                    eprintln!("scale needs a numeric servings value");
+                    return ExitCode::from(2);
+                }
+            };
+            match store.get(slug).and_then(|f| scale::scale(&f.recipe, servings)) {
+                Ok(scaled) => {
+                    println!("{} — {} portioner\n", scaled.title, model::format_amount(scaled.servings));
+                    for ing in &scaled.ingredients {
+                        println!("  {}", ing.render(1.0));
+                    }
+                    println!();
+                    for (n, step) in scaled.steps.iter().enumerate() {
+                        let timer = match step.timer_seconds {
+                            Some(s) if s >= 3600 && s % 3600 == 0 => format!(" [{} t]", s / 3600),
+                            Some(s) if s >= 3600 => {
+                                format!(" [{} t {} min]", s / 3600, (s % 3600) / 60)
+                            }
+                            Some(s) => format!(" [{} min]", s / 60),
+                            None => String::new(),
+                        };
+                        println!("{}. {}{}", n + 1, step.title, timer);
+                        println!("   {}\n", step.content);
+                    }
+                    ExitCode::from(0)
+                }
+                Err(e) => {
+                    eprintln!("{}", e);
+                    ExitCode::from(2)
+                }
+            }
+        }
+        Some(other) => {
+            eprintln!("unknown command `{}`\n\n{}", other, USAGE);
+            ExitCode::from(2)
+        }
+        None => {
+            print!("{}", USAGE);
+            ExitCode::from(2)
+        }
+    }
+}

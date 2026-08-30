@@ -1,0 +1,157 @@
+use crate::model::RecipeFile;
+use crate::parse::{self, load_file, recipe_paths, to_markdown};
+use crate::validate::validate;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+pub struct Store {
+    /// Directory holding `*.md` recipe files.
+    pub dir: PathBuf,
+    /// Commit after each successful save.
+    pub git: bool,
+}
+
+impl Store {
+    pub fn new(dir: PathBuf, git: bool) -> Self {
+        Store { dir, git }
+    }
+
+    pub fn path_for(&self, slug: &str) -> PathBuf {
+        self.dir.join(format!("{}.md", slug))
+    }
+
+    pub fn list(&self) -> Result<Vec<RecipeFile>, String> {
+        let paths = recipe_paths(&self.dir).map_err(|e| {
+            format!("cannot read {}: {}", self.dir.display(), e)
+        })?;
+        let mut out = Vec::new();
+        for p in paths {
+            match load_file(&p) {
+                Ok(f) => out.push(f),
+                // A broken file must not take down the whole listing.
+                Err(e) => eprintln!("skipping {}", e),
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn get(&self, slug: &str) -> Result<RecipeFile, String> {
+        let path = self.path_for(slug);
+        if !path.exists() {
+            return Err(format!("no recipe with slug `{}`", slug));
+        }
+        load_file(&path).map_err(|e| e.to_string())
+    }
+
+    /// Free-text match against title, tags, cuisine and ingredient names.
+    pub fn search(&self, query: &str) -> Result<Vec<RecipeFile>, String> {
+        let q = query.to_lowercase();
+        Ok(self
+            .list()?
+            .into_iter()
+            .filter(|f| {
+                let r = &f.recipe;
+                r.title.to_lowercase().contains(&q)
+                    || r.tags.iter().any(|t| t.to_lowercase().contains(&q))
+                    || r.cuisine
+                        .as_deref()
+                        .map(|c| c.to_lowercase().contains(&q))
+                        .unwrap_or(false)
+                    || r.ingredients
+                        .iter()
+                        .any(|i| i.name.to_lowercase().contains(&q))
+            })
+            .collect())
+    }
+
+    /// Validate first, then write. An invalid recipe never reaches disk.
+    pub fn save(&self, file: &RecipeFile) -> Result<PathBuf, String> {
+        let path = self.path_for(&file.recipe.slug);
+        let markdown = to_markdown(file)?;
+
+        let diags = validate(&file.recipe, &path, &markdown);
+        if !diags.is_empty() {
+            let joined: Vec<String> = diags.iter().map(|d| d.to_string()).collect();
+            return Err(format!(
+                "refusing to write {} — {} problem(s):\n{}",
+                path.display(),
+                diags.len(),
+                joined.join("\n")
+            ));
+        }
+
+        fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
+        let existed = path.exists();
+        fs::write(&path, markdown).map_err(|e| e.to_string())?;
+
+        if self.git {
+            let verb = if existed { "Update" } else { "Add" };
+            let message = format!("{} {}", verb, file.recipe.title);
+            if let Err(e) = self.commit(&path, &message) {
+                // The file is written; a failed commit is worth reporting, not fatal.
+                eprintln!("warning: {}", e);
+            }
+        }
+        Ok(path)
+    }
+
+    fn commit(&self, path: &Path, message: &str) -> Result<(), String> {
+        let repo = self.dir.parent().unwrap_or(&self.dir);
+        let add = Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .arg("add")
+            .arg(path)
+            .output()
+            .map_err(|e| format!("git add failed to start: {}", e))?;
+        if !add.status.success() {
+            return Err(format!(
+                "git add failed: {}",
+                String::from_utf8_lossy(&add.stderr).trim()
+            ));
+        }
+        let commit = Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .arg("commit")
+            .arg("-m")
+            .arg(message)
+            .output()
+            .map_err(|e| format!("git commit failed to start: {}", e))?;
+        if !commit.status.success() {
+            return Err(format!(
+                "git commit failed: {}",
+                String::from_utf8_lossy(&commit.stderr).trim()
+            ));
+        }
+        Ok(())
+    }
+
+    /// Validate every file in the directory. Returns (files_checked, diagnostics).
+    pub fn validate_all(&self) -> Result<(usize, Vec<String>), String> {
+        let paths = recipe_paths(&self.dir).map_err(|e| {
+            format!("cannot read {}: {}", self.dir.display(), e)
+        })?;
+        let mut messages = Vec::new();
+        let count = paths.len();
+        for p in &paths {
+            let raw = match fs::read_to_string(p) {
+                Ok(r) => r,
+                Err(e) => {
+                    messages.push(format!("{}: cannot read: {}", p.display(), e));
+                    continue;
+                }
+            };
+            match parse::parse_str(&raw, p) {
+                Ok(file) => {
+                    for d in validate(&file.recipe, p, &raw) {
+                        messages.push(d.to_string());
+                    }
+                }
+                Err(e) => messages.push(e.to_string()),
+            }
+        }
+        Ok((count, messages))
+    }
+}
